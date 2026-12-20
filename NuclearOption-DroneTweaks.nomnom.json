@@ -1,0 +1,33 @@
+{
+  "id": "NuclearOption-DroneTweaks",
+  "displayName": "Drone Tweaks",
+  "description": "Tweaks friendly Q-FD drone targeting so bulk-launched drones split evenly across detected targets (dynamic ceil(drones/targets) or fixed cap) and blocks RTB transitions so they keep patrolling. SINGLEPLAYER ONLY.",
+  "tags": [
+    "singleplayer",
+    "AI",
+    "QoL"
+  ],
+  "urls": [
+    {
+      "name": "info",
+      "url": "https://github.com/shadow01148/nuclear-option-drone-tweaks"
+    }
+  ],
+  "authors": [
+    "shadow01148"
+  ],
+  "githubOwner": "shadow01148",
+  "githubRepoName": "nuclear-option-drone-tweaks",
+  "autoUpdateArtifacts": "True",
+  "artifacts": [
+    {
+      "fileName": "NuclearOption-DroneTweaks.dll",
+      "version": "1.0.0",
+      "category": "release",
+      "type": "plugin",
+      "gameVersion": "0.35",
+      "downloadUrl": "https://github.com/shadow01148/nuclear-option-drone-tweaks/releases/download/v1.0.0/NuclearOption-DroneTweaks.dll",
+      "hash": "sha256:CB7D783736230E545CFFC7F9AD15ECCD3B87086DCBC6C413807DCB8C2BD3CB36"
+    }
+  ]
+}
