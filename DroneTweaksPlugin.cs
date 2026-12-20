@@ -12,7 +12,7 @@ namespace DroneTweaks
     {
         public const string PluginGuid    = "com.shadow01148.dronetweaks";
         public const string PluginName    = "Drone Tweaks";
-        public const string PluginVersion = "1.0.0";
+        public const string PluginVersion = "1.0.2";
 
         private static readonly FieldInfo PilotCurrentStateField =
             typeof(Pilot).GetField("currentState",
@@ -26,6 +26,11 @@ namespace DroneTweaks
             typeof(AIPilotCombatModes).GetField("timeWithoutTarget",
                 BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 
+        // PilotBaseState.destination is what the combat states point at the airbase when they RTB.
+        private static readonly FieldInfo DestinationField =
+            typeof(PilotBaseState).GetField("destination",
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+
         private ConfigEntry<bool>  _enabled;
         private ConfigEntry<int>   _maxDronesPerTarget;
         private ConfigEntry<float> _scanInterval;
@@ -34,6 +39,13 @@ namespace DroneTweaks
 
         private static bool _preventRtbStatic;
         private static readonly HashSet<Aircraft> _trackedDrones = new HashSet<Aircraft>();
+
+        // Live state -> drone maps, rebuilt every scan. The NoTarget patches use them to know
+        // which state instance belongs to a tracked drone without walking the scene.
+        private static readonly Dictionary<AIPilotCombatModes, Aircraft> CombatAircraft = new Dictionary<AIPilotCombatModes, Aircraft>();
+        private static readonly Dictionary<AIHeloCombatState, Aircraft> HeloAircraft = new Dictionary<AIHeloCombatState, Aircraft>();
+        // Nearest hostile to each drone, so a redirected NoTarget flies at the enemy instead of home.
+        private static readonly Dictionary<Aircraft, GlobalPosition> PatrolPoints = new Dictionary<Aircraft, GlobalPosition>();
 
         private Harmony _harmony;
         private float _nextScan;
@@ -48,6 +60,8 @@ namespace DroneTweaks
 
             _harmony = new Harmony(PluginGuid);
             _harmony.PatchAll(typeof(PilotSwitchStatePatch));
+            _harmony.PatchAll(typeof(CombatNoTargetPatch));
+            _harmony.PatchAll(typeof(HeloNoTargetPatch));
 
             if (CurrentTargetField == null)
                 Logger.LogWarning("AIPilotCombatModes.currentTarget not found — target splitting disabled.");
@@ -59,6 +73,9 @@ namespace DroneTweaks
         {
             _preventRtbStatic = false;
             _trackedDrones.Clear();
+            CombatAircraft.Clear();
+            HeloAircraft.Clear();
+            PatrolPoints.Clear();
             _harmony?.UnpatchSelf();
         }
 
@@ -75,6 +92,15 @@ namespace DroneTweaks
             var targetCounts = new Dictionary<Unit, int>();
 
             _trackedDrones.Clear();
+            CombatAircraft.Clear();
+            HeloAircraft.Clear();
+            PatrolPoints.Clear();
+
+            var hostiles = new List<Unit>();
+            foreach (var u in FindObjectsOfType<Unit>())
+                if (u != null && u.NetworkHQ != local.NetworkHQ)
+                    hostiles.Add(u);
+
             foreach (var a in FindObjectsOfType<Aircraft>())
             {
                 if (a == null || a == local || a.NetworkHQ != local.NetworkHQ || a.definition == null) continue;
@@ -82,17 +108,36 @@ namespace DroneTweaks
                 if (string.IsNullOrEmpty(name) || name.IndexOf("Q-FD", System.StringComparison.OrdinalIgnoreCase) < 0) continue;
 
                 _trackedDrones.Add(a);
+
+                Unit nearest = null;
+                float nearestSqr = float.MaxValue;
+                Vector3 pos = a.transform.position;
+                foreach (var h in hostiles)
+                {
+                    float d = (h.transform.position - pos).sqrMagnitude;
+                    if (d < nearestSqr) { nearestSqr = d; nearest = h; }
+                }
+                if (nearest != null) PatrolPoints[a] = nearest.GlobalPosition();
+
                 var pilot = a.GetComponent<Pilot>();
                 if (pilot == null || PilotCurrentStateField == null) continue;
-                if (!(PilotCurrentStateField.GetValue(pilot) is AIPilotCombatModes combat)) continue;
+                var state = PilotCurrentStateField.GetValue(pilot);
 
-                var target = CurrentTargetField.GetValue(combat) as Unit;
-                drones.Add((a, combat, target));
-
-                if (target != null)
+                if (state is AIPilotCombatModes combat)
                 {
-                    candidateTargets.Add(target);
-                    targetCounts[target] = targetCounts.TryGetValue(target, out int c) ? c + 1 : 1;
+                    CombatAircraft[combat] = a;
+                    var target = CurrentTargetField.GetValue(combat) as Unit;
+                    drones.Add((a, combat, target));
+
+                    if (target != null)
+                    {
+                        candidateTargets.Add(target);
+                        targetCounts[target] = targetCounts.TryGetValue(target, out int c) ? c + 1 : 1;
+                    }
+                }
+                else if (state is AIHeloCombatState helo)
+                {
+                    HeloAircraft[helo] = a;
                 }
             }
 
@@ -139,13 +184,55 @@ namespace DroneTweaks
             }
         }
 
+        // Turns the drone back around: NoTarget is where the combat states aim at the airbase once
+        // the drone is out of ammo (and where they eventually switch to landing). Blocking only the
+        // landing state left this in place - the drone still banked home, just never landed.
+        // For tracked drones, skip the state's own NoTarget and keep flying at the nearest hostile.
+        [HarmonyPatch(typeof(AIPilotCombatModes), "NoTarget")]
+        private static class CombatNoTargetPatch
+        {
+            private static bool Prefix(AIPilotCombatModes __instance)
+            {
+                if (!_preventRtbStatic || __instance == null) return true;
+                if (!CombatAircraft.TryGetValue(__instance, out var a) || a == null) return true;
+                RedirectToPatrol(a, __instance);
+                return false;
+            }
+        }
+
+        [HarmonyPatch(typeof(AIHeloCombatState), "NoTarget")]
+        private static class HeloNoTargetPatch
+        {
+            private static bool Prefix(AIHeloCombatState __instance)
+            {
+                if (!_preventRtbStatic || __instance == null) return true;
+                if (!HeloAircraft.TryGetValue(__instance, out var a) || a == null) return true;
+                RedirectToPatrol(a, __instance);
+                return false;
+            }
+        }
+
+        private static void RedirectToPatrol(Aircraft a, PilotBaseState state)
+        {
+            var inputs = a.GetInputs();
+            if (inputs != null) inputs.throttle = 1f;
+            if (DestinationField == null) return;
+            GlobalPosition dest = PatrolPoints.TryGetValue(a, out var p)
+                ? p
+                : a.GlobalPosition() + a.transform.forward * 8000f;
+            DestinationField.SetValue(state, dest);
+        }
+
         [HarmonyPatch(typeof(Pilot), "SwitchState")]
         private static class PilotSwitchStatePatch
         {
             private static bool Prefix(Pilot __instance, PilotBaseState state)
             {
                 if (!_preventRtbStatic || __instance == null || state == null) return true;
-                if (!ReferenceEquals(state, __instance.AILandingState)) return true;
+                // Both airframe families: fixed-wing drones land through AILandingState, helo
+                // drones through AIHeloLandingState. Only the first was blocked before.
+                if (!ReferenceEquals(state, __instance.AILandingState)
+                 && !ReferenceEquals(state, __instance.AIHeloLandingState)) return true;
                 var a = __instance.aircraft;
                 if (a != null && _trackedDrones.Contains(a))
                     return false;
