@@ -142,10 +142,10 @@ namespace DroneTweaks
         [HarmonyPatch(typeof(Pilot), "SwitchState")]
         private static class PilotSwitchStatePatch
         {
-            private static bool Prefix(Pilot __instance, PilotBaseState newState)
+            private static bool Prefix(Pilot __instance, PilotBaseState state)
             {
-                if (!_preventRtbStatic || __instance == null || newState == null) return true;
-                if (!ReferenceEquals(newState, __instance.AILandingState)) return true;
+                if (!_preventRtbStatic || __instance == null || state == null) return true;
+                if (!ReferenceEquals(state, __instance.AILandingState)) return true;
                 var a = __instance.aircraft;
                 if (a != null && _trackedDrones.Contains(a))
                     return false;
