@@ -26,6 +26,10 @@ namespace DroneTweaks
             typeof(AIPilotCombatModes).GetField("timeWithoutTarget",
                 BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 
+        private static readonly FieldInfo HeloTimeWithoutTargetField =
+            typeof(AIHeloCombatState).GetField("timeWithoutTarget",
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+
         // PilotBaseState.destination is what the combat states point at the airbase when they RTB.
         private static readonly FieldInfo DestinationField =
             typeof(PilotBaseState).GetField("destination",
@@ -49,6 +53,7 @@ namespace DroneTweaks
 
         private Harmony _harmony;
         private float _nextScan;
+        private bool _loggedSample;
 
         private void Awake()
         {
@@ -79,6 +84,18 @@ namespace DroneTweaks
             _harmony?.UnpatchSelf();
         }
 
+        // The 0.35 drone is the Q-4D Hammerhead (dev name UCAV1). "Q-FD" was an old
+        // spelling and matched nothing, which silently disabled every tweak.
+        private static bool IsTrackedDrone(Aircraft a)
+        {
+            if (a == null || a.definition == null) return false;
+            string name = a.definition.unitName;
+            if (string.IsNullOrEmpty(name)) return false;
+            return name.IndexOf("Q-4D", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Hammerhead", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Q-FD", System.StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         private void Update()
         {
             _preventRtbStatic = _enabled.Value && _preventRtb.Value;
@@ -104,10 +121,14 @@ namespace DroneTweaks
             foreach (var a in FindObjectsOfType<Aircraft>())
             {
                 if (a == null || a == local || a.NetworkHQ != local.NetworkHQ || a.definition == null) continue;
-                string name = a.definition.unitName;
-                if (string.IsNullOrEmpty(name) || name.IndexOf("Q-FD", System.StringComparison.OrdinalIgnoreCase) < 0) continue;
+                if (!IsTrackedDrone(a)) continue;
 
                 _trackedDrones.Add(a);
+                if (!_loggedSample)
+                {
+                    _loggedSample = true;
+                    Logger.LogInfo($"Tracking drone '{a.definition.unitName}'.");
+                }
 
                 Unit nearest = null;
                 float nearestSqr = float.MaxValue;
@@ -196,6 +217,7 @@ namespace DroneTweaks
                 if (!_preventRtbStatic || __instance == null) return true;
                 if (!CombatAircraft.TryGetValue(__instance, out var a) || a == null) return true;
                 RedirectToPatrol(a, __instance);
+                TimeWithoutTargetField?.SetValue(__instance, 0f);
                 return false;
             }
         }
@@ -208,6 +230,7 @@ namespace DroneTweaks
                 if (!_preventRtbStatic || __instance == null) return true;
                 if (!HeloAircraft.TryGetValue(__instance, out var a) || a == null) return true;
                 RedirectToPatrol(a, __instance);
+                HeloTimeWithoutTargetField?.SetValue(__instance, 0f);
                 return false;
             }
         }
@@ -230,9 +253,14 @@ namespace DroneTweaks
             {
                 if (!_preventRtbStatic || __instance == null || state == null) return true;
                 // Both airframe families: fixed-wing drones land through AILandingState, helo
-                // drones through AIHeloLandingState. Only the first was blocked before.
+                // drones through AIHeloLandingState. Taxi/parked/transport are the states that
+                // follow a return, so block those too or the drone still flies home to despawn.
                 if (!ReferenceEquals(state, __instance.AILandingState)
-                 && !ReferenceEquals(state, __instance.AIHeloLandingState)) return true;
+                 && !ReferenceEquals(state, __instance.AIHeloLandingState)
+                 && !ReferenceEquals(state, __instance.AITaxiState)
+                 && !ReferenceEquals(state, __instance.parkedState)
+                 && !ReferenceEquals(state, __instance.AITransportState)
+                 && !ReferenceEquals(state, __instance.AIHeloTransportState)) return true;
                 var a = __instance.aircraft;
                 if (a != null && _trackedDrones.Contains(a))
                     return false;
