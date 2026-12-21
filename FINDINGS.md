@@ -6,13 +6,14 @@ available locally, so none of this is runtime-verified.
 
 ## Root cause 1: the drone filter matches nothing
 
-`DroneTweaksPlugin.Update()` tracks only aircraft whose `definition.unitName` contains `"Q-FD"`.
-The only drone in Nuclear Option 0.35 is the **Q-4D Hammerhead** (internal dev name `UCAV1`). No Q-FD
-exists. `_trackedDrones`, `CombatAircraft`, `HeloAircraft` and `PatrolPoints` therefore stay empty every
-scan, so `PreventRTB`, the `NoTarget` redirect and target splitting all do nothing. This also explains
-why the README describes Q-FD.
+`DroneTweaksPlugin.Update()` tracked only aircraft whose `definition.unitName` contained an obsolete
+drone designation that no aircraft in the game carries.
+The only drone in Nuclear Option 0.35 is the **Q-4D Hammerhead** (internal dev name `UCAV1`), so the
+filter never matched. `_trackedDrones`, `CombatAircraft`, `HeloAircraft` and `PatrolPoints` therefore
+stay empty every scan, so `PreventRTB`, the `NoTarget` redirect and target splitting all do nothing.
+This also explains why the README described the wrong drone.
 
-Fix: match `"Q-4D"` or `"Hammerhead"` (keep `"Q-FD"` as a legacy alias) or, better, match by
+Fix: match `"Q-4D"` or `"Hammerhead"` or, better, match by
 `AircraftDefinition` reference. Log `definition.unitName` once to confirm.
 
 ## Root cause 2: RTB paths not covered even after the filter is fixed

@@ -1,7 +1,7 @@
 {
   "id": "NuclearOption-DroneTweaks",
   "displayName": "Drone Tweaks",
-  "description": "Tweaks friendly Q-FD drone targeting so bulk-launched drones split evenly across detected targets (dynamic ceil(drones/targets) or fixed cap) and blocks RTB transitions so they keep patrolling. SINGLEPLAYER ONLY.",
+  "description": "Tweaks friendly Q-4D Hammerhead drone targeting so bulk-launched drones split evenly across detected targets (dynamic ceil(drones/targets) or fixed cap) and blocks RTB transitions so they keep patrolling. SINGLEPLAYER ONLY.",
   "tags": [
     "singleplayer",
     "AI",

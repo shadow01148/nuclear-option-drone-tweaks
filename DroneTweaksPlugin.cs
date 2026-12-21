@@ -58,9 +58,9 @@ namespace DroneTweaks
         private void Awake()
         {
             _enabled            = Config.Bind("General", "Enabled",            true,  "Enable drone target-splitting tweaks. Singleplayer only.");
-            _maxDronesPerTarget = Config.Bind("General", "MaxDronesPerTarget", 0,     "Maximum friendly Q-FD drones assigned to the same target before excess drones split. 0 = dynamic (evenly split across detected targets: ceil(drones / targets)).");
+            _maxDronesPerTarget = Config.Bind("General", "MaxDronesPerTarget", 0,     "Maximum friendly Q-4D Hammerhead drones assigned to the same target before excess drones split. 0 = dynamic (evenly split across detected targets: ceil(drones / targets)).");
             _scanInterval       = Config.Bind("General", "ScanInterval",       0.5f,  "Seconds between target-distribution passes.");
-            _preventRtb         = Config.Bind("General", "PreventRTB",         true,  "Block friendly Q-FD drones from switching to AILandingState (RTB) so they keep patrolling.");
+            _preventRtb         = Config.Bind("General", "PreventRTB",         true,  "Block friendly Q-4D Hammerhead drones from switching to AILandingState (RTB) so they keep patrolling.");
             _verbose            = Config.Bind("Debug",   "VerboseLogging",     false, "Log target reassignments.");
 
             _harmony = new Harmony(PluginGuid);
@@ -84,16 +84,15 @@ namespace DroneTweaks
             _harmony?.UnpatchSelf();
         }
 
-        // The 0.35 drone is the Q-4D Hammerhead (dev name UCAV1). "Q-FD" was an old
-        // spelling and matched nothing, which silently disabled every tweak.
+        // The 0.35 drone is the Q-4D Hammerhead (dev name UCAV1). The old filter matched a
+        // designation no aircraft carries, which silently disabled every tweak.
         private static bool IsTrackedDrone(Aircraft a)
         {
             if (a == null || a.definition == null) return false;
             string name = a.definition.unitName;
             if (string.IsNullOrEmpty(name)) return false;
             return name.IndexOf("Q-4D", System.StringComparison.OrdinalIgnoreCase) >= 0
-                || name.IndexOf("Hammerhead", System.StringComparison.OrdinalIgnoreCase) >= 0
-                || name.IndexOf("Q-FD", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                || name.IndexOf("Hammerhead", System.StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         private void Update()
