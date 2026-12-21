@@ -34,6 +34,12 @@ namespace DroneTweaks
             typeof(AIHeloCombatState).GetField("currentTarget",
                 BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 
+        // Vanilla only engages when currentWeaponInfo is set (by AssessHQTargets). Assigning a
+        // target without it leaves the drone in NoTarget forever.
+        private static readonly FieldInfo CurrentWeaponInfoField =
+            typeof(AIPilotCombatModes).GetField("currentWeaponInfo",
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+
         // PilotBaseState.destination is what the combat states point at the airbase when they RTB.
         private static readonly FieldInfo DestinationField =
             typeof(PilotBaseState).GetField("destination",
@@ -208,6 +214,7 @@ namespace DroneTweaks
                 counts.TryGetValue(best, out int cur);
                 counts[best] = cur + 1;
                 entry.targetField.SetValue(entry.state, best);
+                ArmStation(entry.aircraft, entry.state);
                 DestinationField?.SetValue(entry.state, best.GlobalPosition());
                 if (entry.state is AIPilotCombatModes combat) TimeWithoutTargetField?.SetValue(combat, 0f);
                 else if (entry.state is AIHeloCombatState helo) HeloTimeWithoutTargetField?.SetValue(helo, 0f);
@@ -220,14 +227,44 @@ namespace DroneTweaks
         // the drone is out of ammo (and where they eventually switch to landing). Blocking only the
         // landing state left this in place - the drone still banked home, just never landed.
         // For tracked drones, skip the state's own NoTarget and keep flying at the nearest hostile.
+        // Mirror AssessHQTargets: point the weapon manager at an armed station and (plane) set
+        // currentWeaponInfo, otherwise FlyToTarget/NoTarget both refuse to engage.
+        private static void ArmStation(Aircraft a, PilotBaseState state)
+        {
+            if (a == null || a.weaponManager == null || a.weaponStations == null) return;
+            WeaponStation armed = null;
+            foreach (var ws in a.weaponStations)
+                if (ws != null && ws.Ammo > 0) { armed = ws; break; }
+            if (armed == null) return;
+
+            var current = a.weaponManager.currentWeaponStation;
+            if (current == null || current.Ammo <= 0)
+                a.weaponManager.currentWeaponStation = armed;
+
+            if (state is AIPilotCombatModes && CurrentWeaponInfoField != null
+                && CurrentWeaponInfoField.GetValue(state) == null)
+                CurrentWeaponInfoField.SetValue(state, armed.WeaponInfo);
+        }
+
         [HarmonyPatch(typeof(AIPilotCombatModes), "NoTarget")]
         private static class CombatNoTargetPatch
         {
-            private static bool Prefix(AIPilotCombatModes __instance, Aircraft ___aircraft)
+            private static bool Prefix(AIPilotCombatModes __instance, Aircraft ___aircraft, bool enterMode, bool checkMode)
             {
                 if (!_preventRtbStatic || __instance == null || ___aircraft == null) return true;
                 if (!IsTrackedDrone(___aircraft)) return true;
-                RedirectToPatrol(___aircraft, __instance, CurrentTargetField, CurrentTargetField?.GetValue(__instance) as Unit);
+
+                // The FlyingToTarget transition lives inside vanilla NoTarget(checkMode):
+                // target valid + currentWeaponInfo set -> SetCombatMode(FlyingToTarget).
+                // Always suppressing it trapped drones in NoTarget forever. Delegate when
+                // engageable (its fuel/landing switches are blocked by PilotSwitchStatePatch);
+                // suppress only the RTB/destination parts when there is nothing to engage.
+                var target = CurrentTargetField?.GetValue(__instance) as Unit;
+                bool canEngage = target != null && !target.disabled
+                    && CurrentWeaponInfoField?.GetValue(__instance) != null;
+                if (checkMode && canEngage) return true;
+
+                RedirectToPatrol(___aircraft, __instance, CurrentTargetField, target);
                 TimeWithoutTargetField?.SetValue(__instance, 0f);
                 return false;
             }
@@ -267,6 +304,7 @@ namespace DroneTweaks
                 }
                 if (target != null) targetField?.SetValue(state, target);
             }
+            if (target != null) ArmStation(a, state);
 
             GlobalPosition dest = target != null
                 ? target.GlobalPosition()
